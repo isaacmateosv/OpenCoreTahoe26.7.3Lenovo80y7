@@ -6,6 +6,8 @@ The [LICENSE](LICENSE) (The Unlicense) covers only the original work in this rep
 
 | Component | Upstream | What changed |
 |---|---|---|
+| ForbiddenItlwm.kext (`iwm-8265-awdl` v19) | [retropineaple/ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm) / [OpenIntelWireless/itlwm](https://github.com/OpenIntelWireless/itlwm) (GPL-2.0) | Intel AC 8265 (`hal_iwm`) AWDL listener, static-NVM / LAR regulatory gate, TX/RX data path, per-peer service merge, AW-timed sync, and `sendGate`. Full modified source at [isaacmateosv/ForbiddenItlwm `iwm-8265-awdl`](https://github.com/isaacmateosv/ForbiddenItlwm/tree/iwm-8265-awdl) (GPL-2.0) |
+| BTLEAdvFixup.kext | [retropineaple/ForbiddenItlwm](https://github.com/retropineaple/ForbiddenItlwm) + legacy BT 4.x translator (GPL-2.0 / BSD-3-Clause) | Translates macOS Tahoe LE multi-set advertising for Intel 8265 BT 4.2 (`-btleadvlegacy`). Full source in [isaacmateosv/ForbiddenItlwm `iwm-8265-awdl`](https://github.com/isaacmateosv/ForbiddenItlwm/tree/iwm-8265-awdl) |
 | VoodooRMI.kext 1.4.4 "Yoga 920 patch 1" | [VoodooSMBus/VoodooRMI](https://github.com/VoodooSMBus/VoodooRMI) by 1Revenger1 and contributors (GPL-2.0) | F12 overread fix, configurable palm cutoff, contact diagnostics. Full modified source in `patches/VoodooRMI-1.4.4-yoga1/` (GPL-2.0) |
 | RMII2C.kext "wake fix 2" | VoodooRMI's I2C transport (GPL-2.0) | Pad re-arm on wake, level one-shot IRQ handling, I2C-HID power, stuck-line recovery. Full modified source in `patches/RMII2C-wakefix2/` (GPL-2.0) |
 | VoodooI2CHID.kext | [VoodooI2C/VoodooI2CHID](https://github.com/VoodooI2C/VoodooI2CHID) | Only `Info.plist`: the "Sensor Hub Event Driver" personality was removed. The binary is unchanged |

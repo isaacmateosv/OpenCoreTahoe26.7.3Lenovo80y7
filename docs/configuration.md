@@ -38,40 +38,42 @@ Patches that would otherwise reach Windows are limited to macOS:
 | 1 | `CPUFriend.kext` | 1.3.0 | yes |
 | 2 | `CPUFriendDataProvider.kext` | 1.0.1 | yes |
 | 3 | `AMFIPass.kext` | 1.4.1 | no |
-| 4 | `AirportItlwm.kext` | 2.4.0 | yes |
-| 5 | `AppleALC.kext` | 1.9.9 | yes |
-| 6 | `BlueToolFixup.kext` | 2.7.3 | yes |
-| 7 | `BrightnessKeys.kext` | 1.0.4 | yes |
-| 8 | `ECEnabler.kext` | 1.0.6 | yes |
-| 9 | `IntelBTPatcher.kext` | 2.5.0 | yes |
-| 10 | `IntelBluetoothFirmware.kext` | 2.5.0 | yes |
-| 11 | `NVMeFix.kext` | 1.1.4 | yes |
-| 12 | `RestrictEvents.kext` | 1.1.7 | yes |
-| 13 | `VirtualSMC.kext` | 1.3.9 | yes |
-| 14 | `SMCBatteryManager.kext` | 1.3.9 | yes |
-| 15 | `SMCLightSensor.kext` | 1.3.9 | yes |
-| 16 | `SMCProcessor.kext` | 1.3.9 | yes |
-| 17 | `SMCSuperIO.kext` | 1.3.9 | yes |
-| 18 | `VoodooI2C.kext/Contents/PlugIns/VoodooI2CServices.kext` | 1.0 | yes |
-| 19 | `VoodooI2C.kext/Contents/PlugIns/VoodooGPIO.kext` | 1.1 | yes |
-| 20 | `VoodooI2C.kext` | 2.9.1 | yes |
-| 21 | `VoodooI2C.kext/Contents/PlugIns/VoodooInput.kext` | 1.1.7 | yes |
-| 22 | `VoodooPS2Controller.kext` | 2.3.8 | yes |
-| 23 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooInput.kext` | 1.1.7 | no |
-| 24 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext` | 2.3.8 | yes |
-| 25 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext` | 2.3.8 | no |
-| 26 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Trackpad.kext` | 2.3.8 | no |
-| 27 | `VoodooRMI.kext` | 1.4.4 | yes |
-| 28 | `VoodooRMI.kext/Contents/PlugIns/RMII2C.kext` | 1.0-yoga2 | yes |
-| 29 | `VoodooRMI.kext/Contents/PlugIns/VoodooInput.kext` | 1.1.7 | no |
-| 30 | `WhateverGreen.kext` | 1.7.2 | yes |
-| 31 | `YogaSMC.kext` | 1.5.3 | yes |
-| 32 | `USBMap.kext` | 1.0 | yes |
-| 33 | `VoodooI2CHID.kext` | 1.0 | yes |
-| 34 | `VoodooRMI.kext/Contents/PlugIns/RMISMBus.kext` | 1.0 | no |
-| 35 | `SimpleHDA.kext` | 1.0.1 | yes |
-| 36 | `LidWatch.kext` | 1.0.0 | yes |
-| 37 | `MusicGVA.kext` | 1.0.0 | yes |
+| 4 | `AirportItlwm.kext` | 2.4.0 | no |
+| 5 | `ForbiddenItlwm.kext` | 0.6.0 | yes |
+| 6 | `AppleALC.kext` | 1.9.9 | yes |
+| 7 | `BlueToolFixup.kext` | 2.7.3 | yes |
+| 8 | `BrightnessKeys.kext` | 1.0.4 | yes |
+| 9 | `ECEnabler.kext` | 1.0.6 | yes |
+| 10 | `IntelBTPatcher.kext` | 2.5.0 | no |
+| 11 | `IntelBluetoothFirmware.kext` | 2.5.0 | yes |
+| 12 | `BTLEAdvFixup.kext` | 0.9.3 | yes |
+| 13 | `NVMeFix.kext` | 1.1.4 | yes |
+| 14 | `RestrictEvents.kext` | 1.1.7 | yes |
+| 15 | `VirtualSMC.kext` | 1.3.9 | yes |
+| 16 | `SMCBatteryManager.kext` | 1.3.9 | yes |
+| 17 | `SMCLightSensor.kext` | 1.3.9 | yes |
+| 18 | `SMCProcessor.kext` | 1.3.9 | yes |
+| 19 | `SMCSuperIO.kext` | 1.3.9 | yes |
+| 20 | `VoodooI2C.kext/Contents/PlugIns/VoodooI2CServices.kext` | 1.0 | yes |
+| 21 | `VoodooI2C.kext/Contents/PlugIns/VoodooGPIO.kext` | 1.1 | yes |
+| 22 | `VoodooI2C.kext` | 2.9.1 | yes |
+| 23 | `VoodooI2C.kext/Contents/PlugIns/VoodooInput.kext` | 1.1.7 | yes |
+| 24 | `VoodooPS2Controller.kext` | 2.3.8 | yes |
+| 25 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooInput.kext` | 1.1.7 | no |
+| 26 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Keyboard.kext` | 2.3.8 | yes |
+| 27 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Mouse.kext` | 2.3.8 | no |
+| 28 | `VoodooPS2Controller.kext/Contents/PlugIns/VoodooPS2Trackpad.kext` | 2.3.8 | no |
+| 29 | `VoodooRMI.kext` | 1.4.4 | yes |
+| 30 | `VoodooRMI.kext/Contents/PlugIns/RMII2C.kext` | 1.0-yoga2 | yes |
+| 31 | `VoodooRMI.kext/Contents/PlugIns/VoodooInput.kext` | 1.1.7 | no |
+| 32 | `WhateverGreen.kext` | 1.7.2 | yes |
+| 33 | `YogaSMC.kext` | 1.5.3 | yes |
+| 34 | `USBMap.kext` | 1.0 | yes |
+| 35 | `VoodooI2CHID.kext` | 1.0 | yes |
+| 36 | `VoodooRMI.kext/Contents/PlugIns/RMISMBus.kext` | 1.0 | no |
+| 37 | `SimpleHDA.kext` | 1.0.1 | yes |
+| 38 | `LidWatch.kext` | 1.0.0 | yes |
+| 39 | `MusicGVA.kext` | 1.0.0 | yes |
 
 ### ACPI tables (EFI/OC/ACPI)
 
@@ -88,7 +90,7 @@ Patches that would otherwise reach Windows are limited to macOS:
 | `SSDT-XOSI.aml` | yes | SSDT-XOSI.aml |
 | `SSDT-I2C-SPOOF.aml` | no | DISABLED 2026-11-14: junk TPDX/TPLX clones; TPDX _PS0/_PS3 re-ran the real touchscreen's power methods (double power-off, failed sleep) |
 | `SSDT-GPRW.aml` | yes | SSDT-GPRW.aml |
-| `SSDT-HPET.aml` | yes | SSDT-HPET.aml |
+| `SSDT-HPET.aml` | no | DISABLED: duplicates firmware HPET (HPET renames do not match this BIOS) |
 | `SSDT-ECRW.aml` | yes | SSDT-ECRW.aml |
 | `SSDT-LIDW.aml` | yes | SSDT-LIDW.aml - lid check/replay methods for LidWatch.kext |
 | `SSDT-YOGAPM.aml` | yes | SSDT-YOGAPM.aml - delayed TPD0 _PS3 (needs XPS3 rename) + LWOP lid check for patched _WAK |
@@ -104,12 +106,12 @@ Patches that would otherwise reach Windows are limited to macOS:
 | _OSI to XOSI rename - requires SSDT-XOSI.aml | yes |
 | Disable Original TPL1 (Rename _STA to XSTA) | yes |
 | Disable Original TPD0 (Rename _STA to XSTA) | yes |
-| Fix I2C APIC Interrupt ExclusiveAndWake to Exclusive | yes |
-| Fix I2C GpioInt ExclusiveAndWake to Exclusive | yes |
+| Fix I2C APIC Interrupt ExclusiveAndWake to Exclusive | no |
+| Fix I2C GpioInt ExclusiveAndWake to Exclusive | no |
 | Rename GPRW to XPRW | yes |
-| Change Method(GPRW,2,N) to XPRW | yes |
-| HPET _CRS to XCRS Rename | yes |
-| HPET _STA to XSTA Rename | yes |
+| Change Method(GPRW,2,N) to XPRW | no |
+| HPET _CRS to XCRS Rename | no |
+| HPET _STA to XSTA Rename | no |
 | TIMR IRQ 0 Patch (replaced by SSDT-IRQFIX, macOS-only) | no |
 | RTC IRQ 8 Patch (replaced by SSDT-IRQFIX, macOS-only) | no |
 | IPIC IRQ 2 Patch (replaced by SSDT-IRQFIX, macOS-only) | no |
@@ -137,11 +139,11 @@ Patches that would otherwise reach Windows are limited to macOS:
 
 ### NVRAM / security
 
-- boot-args: `shda-lang=en -nvmefaspm unfairgva=4`
+- boot-args: `shda-lang=en -nvmefaspm unfairgva=4 -btleadv -btleadvlegacy -itlawdliface -itlawdlnativeup -itlawdlcoexdata -itlawdlmitx -itlawdlelicit -itlawdlcaps itlawdltxqueue=4096 -itlawdlsvcmerge -itlawdlawsync -iwmawdlmac -iwmawdltx -iwmawdlmulti`
 - csr-active-config: `00000000`
 - SecureBootModel: `Disabled`, Vault: `Optional`, ScanPolicy: `0`
 - LauncherOption: `Full`, PickerMode: `External`, ShowPicker: `True`, Timeout: `5`
 - BlessOverride: `['\\EFI\\Microsoft\\Boot\\bootmgfw-orig.efi']`
 - SMBIOS model: `MacBookPro15,2`. The serial, MLB, UUID and ROM in this repo are placeholders: generate your own (see [installation.md](installation.md#2-generate-your-own-smbios)).
-- Kernel quirks enabled: `AppleXcpmCfgLock`, `CustomSMBIOSGuid`, `DisableIoMapper`, `DisableLinkeditJettison`, `PanicNoKextDump`, `PowerTimeoutKernelPanic`
+- Kernel quirks enabled: `AppleXcpmCfgLock`, `CustomSMBIOSGuid`, `DisableIoMapper`, `DisableLinkeditJettison`, `PanicNoKextDump`
 <!-- END GENERATED TABLES -->

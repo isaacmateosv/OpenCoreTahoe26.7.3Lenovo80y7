@@ -2,6 +2,13 @@
 
 How this EFI reached its current state on macOS Tahoe 26.7.3 (25G342). Each entry was verified on the hardware before the next one was made.
 
+## 2026-12-02: native AirDrop on Intel AC 8265, Skywalk QUIC fix, ACPI cleanup
+
+- **AirDrop / AWDL:** Switched Wi-Fi from `AirportItlwm.kext` to `ForbiddenItlwm.kext` (`iwm-8265-awdl` v19, GPL-2.0) and Bluetooth from `IntelBTPatcher.kext` to `BTLEAdvFixup.kext` (`-btleadv -btleadvlegacy`), keeping both old kexts disabled in `EFI/OC/Kexts/` for one-toggle rollback. Bidirectional send and receive verified on stock signed `iwm-8265-36` firmware with static-NVM / LAR regulatory gating intact. ([guide](docs/airdrop.md))
+- **Skywalk QUIC / NetAgent:** Disabled `Kernel > Quirks > PowerTimeoutKernelPanic` so macOS Tahoe keeps `net.link.generic.system.enable_netagent = 1` instead of falling back to `pf`.
+- **ACPI & boot cleanup:** Disabled dead `SSDT-HPET.aml` and the 5 no-op ACPI patches (0 matches on this BIOS), set `Misc > Debug > Target = 0`, and regenerated `docs/configuration.md`.
+- **Fingerprint companion:** Updated README to link [yoga920-fingerprint-macos](https://github.com/isaacmateosv/yoga920-fingerprint-macos) v0.4.0 (native Touch ID–style app, RootSIFT + orientation-checked RANSAC, 14 macOS admin dialogs, Keychain Quick Vault & `yogafp-askpass`).
+
 ## 2026-11-20: full SIP, MusicGVA, auto-brightness, Windows-safe patches
 
 - **SIP fully on** (`csr-active-config 00000000`), `AMFIPass.kext` disabled, boot-args `-amfipassbeta` and `ipc_control_port_options=0` removed. ([details](docs/configuration.md#security-posture))

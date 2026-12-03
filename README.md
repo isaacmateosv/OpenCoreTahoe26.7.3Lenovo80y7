@@ -22,6 +22,7 @@ This is a complete, tested OpenCore EFI for the Yoga 920 convertible. It also in
 - **No more 180 s sleep panics.** A delayed touchscreen power-off removes a race between the ACPI `_PS3` method and VoodooI2CHID's sleep command. → [Touchscreen sleep](docs/touchscreen-sleep.md)
 - **Reliable lid sleep.** The LidWatch kext replays the lid events the embedded controller occasionally loses, and a `_WAK` patch keeps lid-shut timer wakes dark. → [Lid](docs/lid.md)
 - **Auto-rotate with a single switch.** A low-cost accelerometer reader (0 interrupts/s) is toggled by one Shortcut, and the touchscreen follows the rotation. → [Auto-rotate](docs/auto-rotate.md)
+- **Native AirDrop on Intel AC 8265.** `ForbiddenItlwm.kext` (`iwm-8265-awdl`) + `BTLEAdvFixup.kext` bring bidirectional AirDrop to the stock Intel 8265 Wi-Fi/BT 4.2 card with stock firmware and regulatory gating intact, under full SIP. → [AirDrop](docs/airdrop.md)
 - **Full SIP enabled.** Sealed system volume with authenticated root (`csr-active-config = 0x00000000`) and no root patches, so macOS updates install normally. → [Configuration](docs/configuration.md#security-posture)
 - **Apple Music works, Dolby Atmos included.** `MusicGVA.kext` + `unfairgva=4` routes Apple Music to software FairPlay while keeping hardware H.264/HEVC video decoding for every other app, even under full SIP. → [Apple Music](docs/apple-music.md)
 - **Automatic brightness from the real light sensor.** `tools/autobright` reads the ITE8353 ambient light sensor and follows System Settings › Displays › Automatically adjust brightness. → [Auto-brightness](docs/auto-brightness.md)
@@ -37,7 +38,7 @@ This is a complete, tested OpenCore EFI for the Yoga 920 convertible. It also in
 | iGPU | Intel UHD 620, spoofed as HD 620 (`device-id 0x5916`, `ig-platform-id 0x59160000`), Metal 3, 2048 MB |
 | Display | 13.9" 4K (3840×2160) eDP touchscreen, HiDPI |
 | Storage (as tested) | Samsung 980 1 TB NVMe |
-| Wi-Fi / Bluetooth | Intel Wireless 8265: AirportItlwm, IntelBluetoothFirmware |
+| Wi-Fi / Bluetooth | Intel Wireless 8265: ForbiddenItlwm (`iwm-8265-awdl`), IntelBluetoothFirmware + BlueToolFixup + BTLEAdvFixup |
 | Audio | Realtek codec: AppleALC layout 21 + SimpleHDA (macOS 26 no longer ships AppleHDA) |
 | Trackpad | Synaptics SYNA2B31 (TM3260) on I2C1 (`TPL1`): VoodooRMI + patched RMII2C |
 | Touchscreen / pen | Wacom WCOM5110 on I2C0 (`TPD0`): VoodooI2C + VoodooI2CHID |
@@ -52,8 +53,8 @@ This is a complete, tested OpenCore EFI for the Yoga 920 convertible. It also in
 | Hardware video decoding (HEVC, H.264) | ✅ | VideoToolbox through Apple's Intel driver |
 | CPU power management, full turbo | ✅ | XCPM + CPUFriend (EPP 0x40) |
 | Battery, AC adapter | ✅ | VirtualSMC + SMCBatteryManager; Lenovo EC via YogaSMC |
-| Wi-Fi | ✅ | Native Wi-Fi menu (AirportItlwm). WPA3-only networks don't connect: use WPA2/WPA3 mixed mode |
-| Bluetooth | ✅ | IntelBluetoothFirmware + IntelBTPatcher + BlueToolFixup |
+| Wi-Fi | ✅ | Native Wi-Fi menu (`ForbiddenItlwm`, stock `AirportItlwm` kept disabled as fallback). WPA3-only networks don't connect: use WPA2/WPA3 mixed mode |
+| Bluetooth | ✅ | IntelBluetoothFirmware + BlueToolFixup + BTLEAdvFixup (legacy BLE adv translator for BT 4.2) |
 | Speakers, headphone jack, USB-C audio, boot chime | ✅ | |
 | Keyboard, brightness keys | ✅ | VoodooPS2 + BrightnessKeys |
 | Trackpad with gestures, also after sleep | ✅ | Patched VoodooRMI 1.4.4 + RMII2C |
@@ -67,11 +68,11 @@ This is a complete, tested OpenCore EFI for the Yoga 920 convertible. It also in
 | Wacom AES pen | ⚠️ | Works as a pointer; pressure sensitivity not yet wired ([notes](docs/sensors-and-pen.md)) |
 | Hibernation | ⚠️ | Off by design (OpenCore `HibernateMode = None`); sleep is S3 only |
 | Tent / tablet mode | ⚠️ | Hinge angle is readable via `tools/hubsensor` ([notes](docs/sensors-and-pen.md)) |
-| AirDrop, Universal Clipboard, Continuity | ❌ | Stock `AirportItlwm` has no AWDL (experimental Intel 8265 AWDL port in progress) |
+| AirDrop (Intel AC 8265) | ✅ | Bidirectional send & receive via `ForbiddenItlwm` (`iwm-8265-awdl`) + `BTLEAdvFixup` ([guide](docs/airdrop.md)); best on 5 GHz U-NII-3 (ch 149) |
 | Music videos in Apple Music | ❌ | Protected video. The key arrives, but decoding needs the Intel GPU's hardware DRM path, and macOS has no software route ([details](docs/apple-music.md#what-still-doesnt-play-protected-video)) |
 | Apple TV app: shows and movies | ❌ | Their FairPlay key request fails (`-15842`). Free previews and trailers have no DRM and play ✅ |
 | Safari DRM video | ❌ | Same FairPlay limit. Workaround for all three: `music.apple.com` and `tv.apple.com` in a Chromium-based browser such as Brave (Widevine) |
-| Fingerprint reader | ⚠️ | No native Apple Touch ID (requires Secure Enclave); works for `sudo` and macOS admin dialogs via [yoga920-fingerprint-macos](https://github.com/isaacmateosv/yoga920-fingerprint-macos) |
+| Fingerprint reader | ⚠️ | Native macOS app, `sudo`, 14 admin dialogs & Keychain Quick Vault via [yoga920-fingerprint-macos](https://github.com/isaacmateosv/yoga920-fingerprint-macos) v0.4.0 (Lock Screen / Apple Pay stay Apple SEP-only under full SIP) |
 
 ## Quick start
 
@@ -91,6 +92,7 @@ tools/install-tools.sh   # Auto-brightness, Auto-Rotate switch, hubsensor; no su
 |---|---|
 | [Installation](docs/installation.md) | BIOS, SMBIOS, USB test, internal install, Lenovo boot path |
 | [Post-install](docs/post-install.md) | Sleep profile, tools installer, display, Wi-Fi, accounts |
+| [AirDrop](docs/airdrop.md) | Native AirDrop / AWDL on Intel AC 8265, regulatory channels, rollback |
 | [FileVault](docs/filevault.md) | Disk encryption: the OpenCore settings, turning it on, the unlock screen, recovery |
 | [Trackpad](docs/trackpad.md) | The post-wake interrupt storm and the patched VoodooRMI/RMII2C |
 | [Touchscreen sleep](docs/touchscreen-sleep.md) | The 180 s sleep panic, the wake freeze, and their fix |
