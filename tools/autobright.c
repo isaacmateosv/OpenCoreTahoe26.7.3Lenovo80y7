@@ -6,35 +6,44 @@
 //   autobright read          diagnostic: lux, curve value, brightness, state of the macOS switch
 //   autobright run           the agent itself (launchd starts it)
 //
-// Why an agent: macOS only learns light levels from an SMC light sensor; here that is the fake ALS0 device
-// (constant), while the real sensor sits in the ITE sensor hub on I2C (HID sensor page, input report 2,
-// illuminance x 10^-2 lux). With the switch on, macOS has nothing real to adapt to and simply holds your last
-// level, undoing plain DisplayServicesSetBrightness changes within a second. The agent therefore changes the
-// brightness with DisplayServicesSetBrightnessSmooth(display, delta), the relative call the brightness keys use,
-// which macOS accepts as a user adjustment. With the switch off the agent idles and powers its sensor off.
+// Why an agent: macOS only learns light levels from an SMC light sensor. Here that is the fake ALS0 device, which always
+// says 300 lux, while the real sensor sits in the ITE sensor hub on I2C (HID sensor page, input report 2, illuminance
+// x 10^-2 lux). With the switch on, macOS therefore just holds your last level and undoes plain
+// DisplayServicesSetBrightness changes within a second. The agent changes the brightness with
+// DisplayServicesSetBrightnessSmooth(display, delta), the relative call the brightness keys use, which macOS accepts as
+// a user adjustment. With the switch off the agent idles and powers its sensor off.
 //
-// Behaviour: brightness follows a log-lux curve (dark ~20-30 %, dim room 35-50 %, office 60-80 %, daylight 90-100
-// %) plus your personal offset. Switching on keeps the current level. When you change the brightness yourself
-// (keys, Control Centre), that level is kept until the light changes by 2x, and becomes your offset; you may go
-// below the automatic floor (12 %). Changes fade in 0.6 % steps ten times a second (about 6 %/s). The sensor is
-// powered (D0, no asynchronous reports, polled once a second, no interrupts) only while active and the screen is
-// on; it is powered off before sleep and re-armed once the screen is back on (dark wakes untouched).
+// Behaviour
+// - Brightness follows a log-lux curve: dark ~20-30 %, dim room 35-50 %, office 60-80 %, daylight 90-100 %.
+// - A level you set yourself (keys, Control Centre) is kept until the light changes by 2x, then the curve takes over.
+//   It is not carried over to other light: in a month of logs that was further off than the bare curve.
+// - Brighter light counts after 2 readings, darker light only after 5 (one per second), so a hand or a shadow over the
+//   sensor does nothing. Fades go up at 10 %/s and down at 5 %/s, in steps ten times a second.
+// - On battery macOS dims the panel itself ("Slightly dim the display on battery"). That isn't you: the agent takes the
+//   dimmed level as it is and dims its own levels by the same amount.
+// - Between fades it wakes up once a second. The sensor is powered (D0, no asynchronous reports, no interrupts) only
+//   while the agent is active and the screen is on. After sleep it is re-armed once the screen is back on; dark wakes
+//   are left alone.
 // Log: ~/.local/share/autobright/autobright.log (touch ~/.local/share/autobright/debug for a per-second trace).
 //
 // Build: clang -O2 -framework IOKit -framework CoreFoundation -framework ApplicationServices -lobjc \
 //        -o ~/.local/bin/autobright autobright.c
+// Test:  tools/tests/autobright-test.c runs the behaviour half of this file against a simulated screen and sensor.
 #include <ApplicationServices/ApplicationServices.h>
 #include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
 #include <IOKit/IOMessage.h>
 #include <IOKit/hid/IOHIDKeys.h>
 #include <IOKit/hid/IOHIDManager.h>
+#include <IOKit/ps/IOPSKeys.h>
+#include <IOKit/ps/IOPowerSources.h>
 #include <IOKit/pwr_mgt/IOPMLib.h>
+#include <dispatch/dispatch.h>
 #include <dlfcn.h>
-#include <objc/message.h>
-#include <objc/runtime.h>
 #include <mach/mach_time.h>
 #include <math.h>
+#include <objc/message.h>
+#include <objc/runtime.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -44,9 +53,10 @@
 #include <unistd.h>
 
 #define LABEL "org.yoga920.autobright"
-#define RID 2                    // ambient light sensor report ID on this hub
-#define TICK 0.1                 // seconds per timer tick (ramp steps)
-#define READ_EVERY 10            // ticks between sensor reads (1 s)
+
+#ifndef AUTOBRIGHT_TEST          // the test brings its own clock, screen, sensor and power source
+
+static double mono(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }   // seconds
 
 static void logmsg(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static void logmsg(const char *fmt, ...) {   // stderr = ~/.local/share/autobright/autobright.log under launchd
@@ -64,8 +74,7 @@ static void logmsg(const char *fmt, ...) {   // stderr = ~/.local/share/autobrig
 
 // ---------- display brightness (DisplayServices, the API Control Centre uses) ----------
 static int (*ds_get)(CGDirectDisplayID, float *);
-static int (*ds_set)(CGDirectDisplayID, float);
-static int (*ds_smooth)(CGDirectDisplayID, float);   // relative change, animated by macOS (brightness keys)
+static int (*ds_smooth)(CGDirectDisplayID, float);   // relative change (brightness keys)
 
 static CGDirectDisplayID builtin_display(void) {
     CGDirectDisplayID ids[8];
@@ -80,88 +89,95 @@ static int load_ds(void) {
     void *h = dlopen("/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_NOW);
     if (!h) return -1;
     ds_get = (int (*)(CGDirectDisplayID, float *))dlsym(h, "DisplayServicesGetBrightness");
-    ds_set = (int (*)(CGDirectDisplayID, float))dlsym(h, "DisplayServicesSetBrightness");
     ds_smooth = (int (*)(CGDirectDisplayID, float))dlsym(h, "DisplayServicesSetBrightnessSmooth");
-    return ds_get && ds_set ? 0 : -1;
+    return ds_get && ds_smooth ? 0 : -1;
 }
 
-static int get_brightness(CGDirectDisplayID d, float *b) { return d && ds_get(d, b) == 0 ? 0 : -1; }
-static int set_brightness(CGDirectDisplayID d, float b) { return d && ds_set(d, b) == 0 ? 0 : -1; }
+static int screen_on(void) {     // no while the lid is shut and in dark wakes, too
+    CGDirectDisplayID d = builtin_display();
+    return d && !CGDisplayIsAsleep(d);
+}
+
+static int get_brightness(double *b) {
+    CGDirectDisplayID d = builtin_display();
+    float f;
+    if (!d || ds_get(d, &f) != 0) return -1;
+    *b = f;
+    return 0;
+}
+
+static int change_brightness(double delta) {   // reads back exactly, within 20 ms (measured)
+    CGDirectDisplayID d = builtin_display();
+    return d && ds_smooth(d, (float)delta) == 0 ? 0 : -1;
+}
 
 // ---------- sensor hub (same access pattern as autorotate.c; ITE selectors are 1-based) ----------
+#define RID 2                    // ambient light sensor report ID on this hub
 #define REPORTING_NONE 1
 #define POWER_D0 2
 #define POWER_D4 6
+#define STATE_READY 2            // sensor state in the input report; 3 = powered off (the lux value is then an old one)
 static IOHIDManagerRef manager;
 static IOHIDDeviceRef hub;
 static IOHIDElementRef power_el, report_el;
-static int armed;
+
+static void close_hub(void) {    // forget everything, so that open_hub() also finds a hub that came back as a new device
+    if (hub) { IOHIDDeviceClose(hub, kIOHIDOptionsTypeNone); CFRelease(hub); }
+    if (power_el) CFRelease(power_el);
+    if (report_el) CFRelease(report_el);
+    if (manager) { IOHIDManagerClose(manager, kIOHIDOptionsTypeNone); CFRelease(manager); }
+    hub = NULL; power_el = report_el = NULL; manager = NULL;
+}
 
 static int open_hub(void) {
     if (hub) return 0;
-    if (!manager) {
-        manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
-        int page = 0xFF83, usage = 0x80;
-        CFNumberRef p = CFNumberCreate(NULL, kCFNumberIntType, &page), u = CFNumberCreate(NULL, kCFNumberIntType, &usage);
-        const void *k[] = {CFSTR(kIOHIDPrimaryUsagePageKey), CFSTR(kIOHIDPrimaryUsageKey)}, *v[] = {p, u};
-        CFDictionaryRef m = CFDictionaryCreate(NULL, k, v, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-        IOHIDManagerSetDeviceMatching(manager, m);
-        CFRelease(m); CFRelease(p); CFRelease(u);
-        IOHIDManagerOpen(manager, kIOHIDOptionsTypeNone);
-    }
+    manager = IOHIDManagerCreate(kCFAllocatorDefault, kIOHIDOptionsTypeNone);
+    int page = 0xFF83, usage = 0x80;
+    CFNumberRef p = CFNumberCreate(NULL, kCFNumberIntType, &page), u = CFNumberCreate(NULL, kCFNumberIntType, &usage);
+    const void *k[] = {CFSTR(kIOHIDPrimaryUsagePageKey), CFSTR(kIOHIDPrimaryUsageKey)}, *v[] = {p, u};
+    CFDictionaryRef m = CFDictionaryCreate(NULL, k, v, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    IOHIDManagerSetDeviceMatching(manager, m);
+    CFRelease(m); CFRelease(p); CFRelease(u);
+    IOHIDManagerOpen(manager, kIOHIDOptionsTypeNone);
     CFSetRef devs = IOHIDManagerCopyDevices(manager);
-    if (!devs || !CFSetGetCount(devs)) { if (devs) CFRelease(devs); return -1; }
-    IOHIDDeviceRef d;
-    CFSetGetValues(devs, (const void **)&d);
-    CFRetain(d);
-    CFRelease(devs);
-    if (IOHIDDeviceOpen(d, kIOHIDOptionsTypeNone) != kIOReturnSuccess) { CFRelease(d); return -1; }
-    CFArrayRef els = IOHIDDeviceCopyMatchingElements(d, NULL, kIOHIDOptionsTypeNone);
-    power_el = report_el = NULL;
+    if (devs && CFSetGetCount(devs) == 1) {
+        CFSetGetValues(devs, (const void **)&hub);
+        CFRetain(hub);
+    }
+    if (devs) CFRelease(devs);
+    if (!hub || IOHIDDeviceOpen(hub, kIOHIDOptionsTypeNone) != kIOReturnSuccess) { close_hub(); return -1; }
+    CFArrayRef els = IOHIDDeviceCopyMatchingElements(hub, NULL, kIOHIDOptionsTypeNone);
     for (CFIndex i = 0; els && i < CFArrayGetCount(els); i++) {
         IOHIDElementRef e = (IOHIDElementRef)CFArrayGetValueAtIndex(els, i);
         IOHIDElementRef par = IOHIDElementGetParent(e);
         if (!par || IOHIDElementGetReportID(e) != RID || IOHIDElementGetType(e) != kIOHIDElementTypeFeature ||
             IOHIDElementGetUsagePage(e) != 0x20 || IOHIDElementGetUsage(e) != 0xffffffff) continue;
-        if (IOHIDElementGetUsage(par) == 0x319) power_el = (IOHIDElementRef)CFRetain(e);
-        if (IOHIDElementGetUsage(par) == 0x316) report_el = (IOHIDElementRef)CFRetain(e);
+        if (IOHIDElementGetUsage(par) == 0x319 && !power_el) power_el = (IOHIDElementRef)CFRetain(e);
+        if (IOHIDElementGetUsage(par) == 0x316 && !report_el) report_el = (IOHIDElementRef)CFRetain(e);
     }
     if (els) CFRelease(els);
-    if (!power_el || !report_el) { IOHIDDeviceClose(d, kIOHIDOptionsTypeNone); CFRelease(d); return -1; }
-    hub = d;
+    if (!power_el || !report_el) { close_hub(); return -1; }
     return 0;
 }
 
-static void close_hub(void) {
-    if (!hub) return;
-    IOHIDDeviceClose(hub, kIOHIDOptionsTypeNone);
-    CFRelease(hub);
-    hub = NULL;
+static CFIndex sensor_state(void) {   // POWER_D0 = on; fetches feature report 2, so its other fields keep their values
+    IOHIDValueRef v = NULL;
+    if (open_hub() != 0 || IOHIDDeviceGetValue(hub, power_el, &v) != kIOReturnSuccess || !v) return -1;
+    return IOHIDValueGetIntegerValue(v);
 }
 
-static void set_el(IOHIDElementRef e, CFIndex v) {
+static int set_el(IOHIDElementRef e, CFIndex v) {
     IOHIDValueRef val = IOHIDValueCreateWithIntegerValue(NULL, e, mach_absolute_time(), v);
-    IOHIDDeviceSetValue(hub, e, val);
+    IOReturn r = IOHIDDeviceSetValue(hub, e, val);
     CFRelease(val);
+    return r == kIOReturnSuccess ? 0 : -1;
 }
 
-static int sensor_on(void) {
-    if (open_hub() != 0) return -1;
-    IOHIDValueRef cur = NULL;
-    IOHIDDeviceGetValue(hub, power_el, &cur);   // fetch feature report 2 so its other fields keep their values
-    set_el(report_el, REPORTING_NONE);
-    set_el(power_el, POWER_D0);
-    armed = 1;
-    return 0;
-}
-
-static void sensor_off(void) {
-    armed = 0;
-    if (open_hub() != 0) return;
-    IOHIDValueRef cur = NULL;
-    IOHIDDeviceGetValue(hub, power_el, &cur);
-    set_el(report_el, REPORTING_NONE);
-    set_el(power_el, POWER_D4);
+static int set_sensor(int on) {
+    if (sensor_state() >= 0 && set_el(report_el, REPORTING_NONE) == 0 && set_el(power_el, on ? POWER_D0 : POWER_D4) == 0)
+        return 0;
+    close_hub();
+    return -1;
 }
 
 static int read_lux(double *lux) {
@@ -171,33 +187,33 @@ static int read_lux(double *lux) {
     if (IOHIDDeviceGetReport(hub, kIOHIDReportTypeInput, RID, b, &len) != kIOReturnSuccess || len < 7) return -1;
     int o = b[0] == RID ? 1 : 0;   // report ID, sensor state, sensor event, illuminance (int32 LE, x 10^-2 lux)
     int32_t raw = (int32_t)((uint32_t)b[o + 2] | (uint32_t)b[o + 3] << 8 | (uint32_t)b[o + 4] << 16 | (uint32_t)b[o + 5] << 24);
-    if (raw < 0) return -1;
+    if (b[o] != STATE_READY || raw < 0) return -1;
     *lux = raw / 100.0;
     return 0;
 }
 
-// ---------- curve: brightness for a light level (log-lux interpolation), before the personal offset ----------
-// Targets roughly what Apple ships: dark room ~20-30 %, dim room 35-50 %, office 60-80 %, daylight 90-100 %.
-static const double curve_lux[] = {0, 2, 10, 50, 150, 400, 1000, 2500};
-static const double curve_bri[] = {0.20, 0.25, 0.35, 0.48, 0.62, 0.76, 0.90, 1.00};
-
-static double curve(double lux) {
-    double x = log10(lux + 1);
-    int n = sizeof curve_lux / sizeof curve_lux[0];
-    if (lux <= curve_lux[0]) return curve_bri[0];
-    for (int i = 1; i < n; i++) {
-        double x0 = log10(curve_lux[i - 1] + 1), x1 = log10(curve_lux[i] + 1);
-        if (x <= x1) return curve_bri[i - 1] + (curve_bri[i] - curve_bri[i - 1]) * (x - x0) / (x1 - x0);
-    }
-    return curve_bri[n - 1];
+// ---------- power source ----------
+static int on_battery(void) {
+    CFTypeRef info = IOPSCopyPowerSourcesInfo();
+    CFStringRef s = info ? IOPSGetProvidingPowerSourceType(info) : NULL;
+    int bat = s && CFEqual(s, CFSTR(kIOPSBatteryPowerValue));
+    if (info) CFRelease(info);
+    return bat;
 }
 
-static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+static int macos_dims_on_battery(void) {   // System Settings > Battery > Options (pmset lessbright); on by default
+    CFDictionaryRef (*prefs)(void) = (CFDictionaryRef (*)(void))dlsym(RTLD_DEFAULT, "IOPMCopyActivePMPreferences");
+    CFDictionaryRef all = prefs ? prefs() : NULL;
+    CFDictionaryRef bat = all ? CFDictionaryGetValue(all, CFSTR(kIOPSBatteryPowerValue)) : NULL;
+    CFTypeRef v = bat ? CFDictionaryGetValue(bat, CFSTR("ReduceBrightness")) : NULL;
+    int dims = 1;
+    if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &dims);
+    if (all) CFRelease(all);
+    return dims != 0;
+}
 
 // ---------- macOS switch: System Settings > Displays > "Automatically adjust brightness" ----------
-// CoreBrightness keeps it as the property DisplayBrightnessAuto. With it on, macOS (which has no real sensor here)
-// holds the brightness at your last level and undoes plain DisplayServicesSetBrightness changes, but it accepts
-// DisplayServicesSetBrightnessSmooth(display, delta) - the call the brightness keys use - as a user adjustment.
+// CoreBrightness keeps it as the property DisplayBrightnessAuto.
 static id cb_client;
 
 static int macos_auto_on(void) {
@@ -218,24 +234,183 @@ static int macos_auto_on(void) {
     return on;
 }
 
-// ---------- agent ----------
-#define MIN_BRIGHT 0.12          // automatic changes never go darker than this (you can, and then it is the floor)
-#define HOLD_LOG 0.30            // after you set a level it is kept until the light changes 2x (log10 2 = 0.30)
-#define START_DELTA 0.04         // adjust only when the target is this far away (no hunting)
-#define STEP 0.006               // per tick (0.1 s) = 6 %/s: small steps, so the fade looks continuous
-#define USER_DELTA 0.03          // a level this far from what we asked for was set by the user
-#define SETTLE_TICKS 15          // ...once our own last change is 1.5 s old (macOS animates it)
-#define USER_DELTA_RAMP 0.09     // while we are fading: more than our animation lag (one key press = 6.25 %)
+#endif   // AUTOBRIGHT_TEST
 
-static volatile sig_atomic_t stop_requested;
-static io_connect_t pm_root;
-static int sleeping, rearm_pending, rearm_ticks, failures, ticks, ramping, have_light, offset_known, since_set = 1000;
+// ---------- curve: brightness for a light level (log-lux interpolation) ----------
+// Targets roughly what Apple ships: dark room ~20-30 %, dim room 35-50 %, office 60-80 %, daylight 90-100 %.
+static const double curve_lux[] = {0, 2, 10, 50, 150, 400, 1000, 2500};
+static const double curve_bri[] = {0.20, 0.25, 0.35, 0.48, 0.62, 0.76, 0.90, 1.00};
+
+static double curve(double lux) {
+    double x = log10(lux + 1);
+    int n = sizeof curve_lux / sizeof curve_lux[0];
+    if (lux <= curve_lux[0]) return curve_bri[0];
+    for (int i = 1; i < n; i++) {
+        double x0 = log10(curve_lux[i - 1] + 1), x1 = log10(curve_lux[i] + 1);
+        if (x <= x1) return curve_bri[i - 1] + (curve_bri[i] - curve_bri[i - 1]) * (x - x0) / (x1 - x0);
+    }
+    return curve_bri[n - 1];
+}
+
+static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+// ---------- behaviour ----------
+#define CHECK_EVERY 2.0          // s between looks at the macOS switch
+#define READ_EVERY 1.0           // s between light readings
+#define UP_READS 2               // brighter light counts after this many readings in a row,
+#define DOWN_READS 5             // darker light only after this many
+#define HOLD_LOG 0.30            // a level you set is kept until the light changes 2x (log10 2 = 0.30)
+#define HAND 8.0                 // s after you set it in which that light may still settle (a hand over the sensor)
+#define CHANGED 0.012            // found this far from what we set: somebody else changed it (a fine key step is 1.56 %)
+#define START_DELTA 0.04         // adjust only when the target is this far away (no hunting)
+#define FADE_TICK 0.1            // s per fade step
+#define UP_STEP 0.010            // 10 %/s
+#define DOWN_STEP 0.005          // 5 %/s
+#define QUIET 2.0                // s to keep our hands off after the charger comes or goes: macOS sets the level then
+#define BATTERY_DIM 0.845        // macOS dims to 0.70 of the linear brightness, about this much on the slider's scale
+
 static int active = -1;          // follows the macOS switch (-1 = not checked yet)
-static double light_log, offset, last_set = -1, last_lux, target = -1, floor_level = MIN_BRIGHT, hold_log, hold_level;
-static int holding;
+static int sleeping, armed, first_look, fading, failures, battery = -1;
+static double next_check, next_read, quiet_until, hub_ready_at;
+static double dim = 1;           // what macOS multiplies levels by on the current power source
+static double last_set = -1;     // the level we should find (-1 = take it as found)
+static double reads[DOWN_READS]; // light readings, newest first
+static double light = -1;        // the light level the brightness follows (lux, -1 = none yet)
+static double held = -1;         // the level you set, as on AC power (-1 = none: follow the curve),
+static double held_light, held_at;   // and the light you set it in, and when
 static char debug_path[1024];
 
-static void on_signal(int s) { (void)s; stop_requested = 1; }
+static void light_is(double lux) {
+    for (int i = 0; i < DOWN_READS; i++) reads[i] = lux;
+    light = lux;
+}
+
+static void new_reading(double lux) {
+    if (light < 0) { light_is(lux); return; }
+    memmove(reads + 1, reads, sizeof reads - sizeof reads[0]);
+    reads[0] = lux;
+    double lo = lux, hi = lux;   // lowest of the last UP_READS, highest of the last DOWN_READS
+    for (int i = 1; i < DOWN_READS; i++) {
+        if (i < UP_READS) lo = fmin(lo, reads[i]);
+        hi = fmax(hi, reads[i]);
+    }
+    if (lo > light) light = lo;
+    else if (hi < light) light = hi;
+}
+
+static double wanted(void) {
+    if (held >= 0 && mono() - held_at < HAND) held_light = light;
+    // + 5 lux: in a dark room the sensor's last digit alone would be a change of 2x
+    if (held >= 0 && fabs(log10(light + 5) - log10(held_light + 5)) >= HOLD_LOG) held = -1;
+    return fmin((held >= 0 ? held : curve(light)) * dim, 1.0);
+}
+
+static int power_changed(void) {
+    int bat = on_battery();
+    if (bat == battery) return 0;
+    battery = bat;
+    dim = bat && macos_dims_on_battery() ? BATTERY_DIM : 1;
+    quiet_until = mono() + QUIET;
+    last_set = -1;               // whenever we look at the level next, macOS has changed it
+    logmsg("on %s", !bat ? "AC power" : dim < 1 ? "battery: macOS dims the screen, and so do we" : "battery");
+    return 1;
+}
+
+static void you_set(double level) {
+    double lux;
+    if (read_lux(&lux) == 0) light_is(lux);   // the light right now: people adjust just after a lamp goes on or off
+    fading = 0;
+    last_set = level;
+    if (light < 0) return;
+    held = level / dim;
+    held_light = light;
+    held_at = mono();
+    logmsg("you set %.0f%% at %.0f lux (the curve says %.0f%%)", level * 100, light, fmin(curve(light) * dim, 1) * 100);
+}
+
+static void sensor_off(const char *why) {
+    if (!armed) return;
+    armed = 0;
+    logmsg("%s: sensor %s", why, set_sensor(0) == 0 ? "off" : "doesn't answer");
+}
+
+static void set_active(int on) {
+    if (on == active) return;
+    active = on;
+    held = light = last_set = -1;
+    fading = 0;
+    if (!on) sensor_off("macOS auto-brightness off");
+    logmsg(on ? "macOS auto-brightness on: following the light sensor" : "macOS auto-brightness off: idle");
+}
+
+static double tick(void) {       // one look at everything; returns the seconds until the next
+    double now = mono(), cur, lux;
+    if (sleeping) return READ_EVERY;
+    if (now >= next_check) {
+        next_check = now + CHECK_EVERY - 0.1;
+        set_active(macos_auto_on());
+    }
+    if (!active) return CHECK_EVERY;
+    if (!screen_on()) {
+        sensor_off("screen off");
+        fading = 0;
+        return READ_EVERY;
+    }
+    if (!armed) {
+        if (now < hub_ready_at) return hub_ready_at - now;
+        if (set_sensor(1) != 0) {
+            if (failures++ == 0) logmsg("light sensor not found: trying again every 5 s");
+            return 5;
+        }
+        logmsg("screen on: sensor on");
+        armed = 1;
+        failures = 0;
+        light = -1;              // it may be very different now; a level you set is kept if it isn't
+        first_look = 1;
+        next_read = now + 0.5;
+        return 0.5;
+    }
+
+    if (get_brightness(&cur) != 0) return READ_EVERY;
+    if (now < quiet_until) return quiet_until - now;
+    if (last_set < 0 || (first_look && fabs(cur - last_set) < START_DELTA)) last_set = cur;
+    first_look = 0;              // the screen just came on: a key press since then is yours, a small difference isn't
+    if (fabs(cur - last_set) > CHANGED) {
+        if (power_changed()) return QUIET;
+        you_set(cur);
+    }
+
+    if (now >= next_read) {
+        next_read = now + READ_EVERY - 0.05;
+        if (read_lux(&lux) == 0) {
+            if (failures >= 5) logmsg("light sensor is back");
+            failures = 0;
+            new_reading(lux);
+            if (access(debug_path, F_OK) == 0)   // touch ~/.local/share/autobright/debug to trace every second
+                logmsg("debug: lux %.0f (going by %.0f) target %.0f%% display %.0f%%%s%s", lux, light, wanted() * 100,
+                       cur * 100, held >= 0 ? " yours" : "", fading ? " fading" : "");
+        } else {                 // switched off by another tool, reset or gone: switch it on again
+            if (++failures == 5) logmsg("light sensor doesn't answer: trying again every 5 s");
+            if (failures >= 5) next_read = now + 5;
+            set_sensor(1);
+        }
+    }
+    if (light < 0) return READ_EVERY / 2;
+
+    double target = wanted(), diff = target - last_set;
+    if (fabs(diff) < (fading ? 0.004 : START_DELTA)) { fading = 0; return READ_EVERY; }
+    if (!fading) logmsg("light %.0f lux: %.0f%% -> %.0f%%", light, last_set * 100, target * 100);
+    double next = last_set + clampd(diff, -DOWN_STEP, UP_STEP);
+    if (change_brightness(next - cur) != 0) { fading = 0; return READ_EVERY; }
+    last_set = next;
+    fading = 1;
+    return FADE_TICK;
+}
+
+#ifndef AUTOBRIGHT_TEST
+
+// ---------- agent ----------
+static io_connect_t pm_root;
 
 static void power_cb(void *ref, io_service_t s, natural_t type, void *arg) {
     (void)ref; (void)s;
@@ -245,132 +420,53 @@ static void power_cb(void *ref, io_service_t s, natural_t type, void *arg) {
         break;
     case kIOMessageSystemWillSleep:
         sleeping = 1;
-        rearm_pending = 0;
-        ramping = 0;
-        if (armed) { sensor_off(); logmsg("sleep: sensor off"); }
+        fading = 0;
+        sensor_off("sleep");
+        close_hub();
         IOAllowPowerChange(pm_root, (long)arg);
         break;
     case kIOMessageSystemHasPoweredOn:
         sleeping = 0;
-        target = -1;
-        rearm_pending = active == 1;   // the hub resets in S3: power the sensor back on once the screen is on
-        rearm_ticks = 15;              // >= 1.5 s
-        have_light = 0;                // start smoothing afresh (the light may be very different after a wake)
-        last_set = -1;                 // take the brightness as found; the learned offset is kept
+        hub_ready_at = mono() + 1.5;   // the hub resets in S3
         break;
     }
 }
 
-static void set_active(int on) {
-    if (on == active) return;
-    active = on;
-    ramping = 0; have_light = 0; offset_known = 0; last_set = -1; target = -1; holding = 0;   // re-learn from the current level
-    if (on) { close_hub(); sensor_on(); logmsg("macOS auto-brightness on: following the light sensor"); }
-    else { if (armed) sensor_off(); logmsg("macOS auto-brightness off: idle, sensor off"); }
+static void power_source_cb(void *ctx) { (void)ctx; power_changed(); }
+
+static void timer_cb(CFRunLoopTimerRef t, void *info) {
+    (void)info;
+    double s = tick();
+    CFRunLoopTimerSetNextFireDate(t, CFAbsoluteTimeGetCurrent() + s);
+    CFRunLoopTimerSetTolerance(t, s / 10);
 }
 
-static void tick(CFRunLoopTimerRef t, void *info) {
-    (void)t; (void)info;
-    if (stop_requested) {
-        sensor_off();
-        close_hub();
-        logmsg("agent stopped");
-        exit(0);
-    }
-    if (sleeping) return;
-    ++ticks;
-    if (active < 0 || ticks % 20 == 0) set_active(macos_auto_on());   // check the switch every 2 s
-    if (!active) return;
-    CGDirectDisplayID bd = builtin_display();
-    int screen_on = bd && !CGDisplayIsAsleep(bd);
-    if (rearm_pending) {
-        if (rearm_ticks > 0) rearm_ticks--;
-        if (rearm_ticks > 0 || !screen_on) return;   // dark wake: leave the sensor off
-        rearm_pending = 0;
-        close_hub();
-        if (sensor_on() == 0) logmsg("wake: sensor re-armed"); else logmsg("wake: sensor hub not found yet");
-        return;
-    }
-    if (!screen_on) { ramping = 0; return; }
-
-    float cur;
-    if (get_brightness(bd, &cur) != 0) return;
-    if (last_set < 0) last_set = cur;                  // first look after start / wake / switch-on
-    if (since_set < 1000) since_set++;
-    if ((!ramping && since_set >= SETTLE_TICKS && fabs(cur - last_set) > USER_DELTA) ||
-        (ramping && fabs(cur - last_set) > USER_DELTA_RAMP)) {   // the user changed it (keys, slider)
-        ramping = 0;
-        if (target >= 0) target = cur;      // stop chasing the old target at once
-        floor_level = fmin(MIN_BRIGHT, cur);   // you may go darker than the automatic floor
-        holding = 1; hold_level = cur;      // keep your level until the light really changes
-        hold_log = light_log;
-        last_set = cur;
-        if (have_light) {
-            double lux = pow(10, light_log) - 1;
-            offset = clampd(cur - curve(lux), -0.8, 0.8);
-            offset_known = 1;
-            logmsg("you set %.0f%% at %.0f lux: offset now %+.0f%%", cur * 100, lux, offset * 100);
-        }
-    }
-
-    if (ticks % (READ_EVERY * 10) == 0) {   // every 10 s: re-assert D0 (another tool may have powered it off)
-        IOHIDValueRef v = NULL;
-        if (hub && IOHIDDeviceGetValue(hub, power_el, &v) == kIOReturnSuccess) { set_el(report_el, REPORTING_NONE); set_el(power_el, POWER_D0); }
-    }
-    if (ticks % READ_EVERY == 0) {          // once a second: read the sensor and update the target
-        double lux;
-        if (read_lux(&lux) != 0) {
-            if (++failures % 5 == 0) { close_hub(); sensor_on(); }   // hub gone or reset: reopen every ~5 s
-        } else {
-            failures = 0;
-            last_lux = lux;
-            double l = log10(lux + 1);
-            if (!have_light) {
-                light_log = l;
-                have_light = 1;
-                if (!offset_known) {        // first reading after start / switch-on: keep the current level
-                    offset = clampd(last_set - curve(lux), -0.8, 0.8);
-                    offset_known = 1;
-                }
-            } else {
-                double a = fabs(l - light_log) > 0.5 ? 0.5 : 0.2;   // big changes (>3x) settle faster
-                light_log += a * (l - light_log);
-            }
-            if (holding && fabs(light_log - hold_log) < HOLD_LOG) target = hold_level;   // your level stays
-            else { holding = 0; target = clampd(curve(pow(10, light_log) - 1) + offset, floor_level, 1.0); }
-            if (access(debug_path, F_OK) == 0)   // touch ~/.local/share/autobright/debug to trace every second
-                logmsg("debug: lux %.1f (smoothed %.1f) target %.0f%% display %.0f%% offset %+.0f%% ramping %d",
-                       last_lux, pow(10, light_log) - 1, target * 100, cur * 100, offset * 100, ramping + 2 * holding);
-        }
-    }
-    if (!have_light || target < 0) return;
-
-    // Every tick: one small step towards the target (macOS animates each step itself).
-    double base = ramping ? last_set : cur;   // the readback lags behind the animation: step from what we asked for
-    double diff = target - base;
-    if (!ramping && fabs(diff) < START_DELTA) return;
-    if (fabs(diff) < 0.004) { ramping = 0; return; }
-    double delta = clampd(diff, -STEP, STEP);
-    if (ds_smooth(bd, (float)(base + delta - cur)) == 0) {   // relative to the panel's current level
-        last_set = base + delta;
-        since_set = 0;
-        ramping = fabs(target - last_set) >= 0.004;
-    } else {
-        ramping = 0;
-    }
+static void stop_cb(void *ctx) {
+    (void)ctx;
+    sensor_off("stopping");
+    logmsg("agent stopped");
+    exit(0);
 }
 
 static int run_agent(void) {
-    signal(SIGTERM, on_signal);
-    signal(SIGINT, on_signal);
-    if (load_ds() != 0 || !ds_smooth) { logmsg("DisplayServices unavailable"); return 1; }
+    if (load_ds() != 0) { logmsg("DisplayServices unavailable"); return 1; }
     snprintf(debug_path, sizeof debug_path, "%s/.local/share/autobright/debug", getenv("HOME") ? getenv("HOME") : "");
     logmsg("agent started (follows System Settings > Displays > Automatically adjust brightness)");
+    int sigs[] = {SIGTERM, SIGINT};
+    for (int i = 0; i < 2; i++) {
+        signal(sigs[i], SIG_IGN);      // delivered through the run loop instead
+        dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, (uintptr_t)sigs[i], 0, dispatch_get_main_queue());
+        dispatch_source_set_event_handler_f(src, stop_cb);
+        dispatch_resume(src);
+    }
     IONotificationPortRef port;
     io_object_t notifier;
     pm_root = IORegisterForSystemPower(NULL, &port, power_cb, &notifier);
     if (pm_root) CFRunLoopAddSource(CFRunLoopGetCurrent(), IONotificationPortGetRunLoopSource(port), kCFRunLoopDefaultMode);
-    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + TICK, TICK, 0, 0, tick, NULL);
+    power_changed();
+    CFRunLoopSourceRef ps = IOPSNotificationCreateRunLoopSource(power_source_cb, NULL);
+    if (ps) CFRunLoopAddSource(CFRunLoopGetCurrent(), ps, kCFRunLoopDefaultMode);
+    CFRunLoopTimerRef timer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent(), 3600, 0, 0, timer_cb, NULL);   // timer_cb sets the pace
     CFRunLoopAddTimer(CFRunLoopGetCurrent(), timer, kCFRunLoopDefaultMode);
     CFRunLoopRun();
     return 0;
@@ -424,8 +520,7 @@ static int turn_off(void) {
         system(cmd);   // the agent powers the sensor off on SIGTERM
     }
     unlink(plist);     // so it does not come back at the next login
-    sensor_off();
-    close_hub();
+    set_sensor(0);
     printf("off\n");
     return 0;
 }
@@ -438,18 +533,22 @@ int main(int argc, char **argv) {
     if (!strcmp(cmd, "toggle")) return job_loaded() ? turn_off() : turn_on();
     if (!strcmp(cmd, "status")) { printf(job_loaded() ? "on\n" : "off\n"); return 0; }
     if (!strcmp(cmd, "read")) {
-        if (load_ds() != 0 || sensor_on() != 0) { fprintf(stderr, "sensor hub or DisplayServices not available\n"); return 1; }
-        usleep(400000);
-        double lux;
-        float b = -1;
+        CFIndex before = sensor_state();
+        if (load_ds() != 0 || set_sensor(1) != 0) { fprintf(stderr, "sensor hub or DisplayServices not available\n"); return 1; }
+        usleep(500000);
+        double lux, b = -1;
         int ok = read_lux(&lux) == 0;
-        get_brightness(builtin_display(), &b);
-        if (!job_loaded()) sensor_off();
+        get_brightness(&b);
+        if (before != POWER_D0) set_sensor(0);   // leave the sensor as it was
         if (!ok) { fprintf(stderr, "read failed\n"); return 1; }
-        printf("light %.1f lux -> curve %.0f%%, display at %.0f%% (agent %s, macOS auto-brightness %s)\n", lux,
-               curve(lux) * 100, b * 100, job_loaded() ? "installed" : "not installed", macos_auto_on() ? "on" : "off");
+        if (on_battery() && macos_dims_on_battery()) dim = BATTERY_DIM;
+        printf("light %.1f lux -> curve %.0f%%%s, display at %.0f%% (agent %s, macOS auto-brightness %s)\n", lux,
+               curve(lux) * dim * 100, dim < 1 ? " on battery" : "", b * 100, job_loaded() ? "installed" : "not installed",
+               macos_auto_on() ? "on" : "off");
         return 0;
     }
     fprintf(stderr, "usage: autobright on | off | toggle | status | read\n");
     return 2;
 }
+
+#endif   // AUTOBRIGHT_TEST

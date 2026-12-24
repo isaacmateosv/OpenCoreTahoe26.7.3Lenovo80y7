@@ -121,7 +121,7 @@ patches/                  sources of every custom kext and SSDT, with build scri
   SSDT-YOGAPM/            delayed touchscreen _PS3 + honest lid state on wake
   SSDT-IRQFIX/            macOS-only legacy IRQ fix (TIMR/RTC/IPIC)
   CPUFriend-EPP40/        generator for CPUFriendDataProvider.kext
-tools/                    installer, autobright, autorotate, rotate, hubsensor, diagnostics
+tools/                    installer, autobright, autorotate, rotate, hubsensor, diagnostics, tests
 docs/                     the guides listed above
 ```
 

@@ -2,6 +2,19 @@
 
 How this EFI reached its current state on macOS Tahoe 26.7.3 (25G342). Each entry was verified on the hardware before the next one was made.
 
+## 2026-12-23: auto-brightness keeps your level
+
+- **Fixed in `tools/autobright`** ([details](docs/auto-brightness.md)):
+  - Plugging in or unplugging the charger was taken for your own adjustment, because macOS dims the screen on battery by itself. That was behind more than half of the adjustments logged in one week.
+  - One press of a brightness key during a fade was undone, and a level set right after a lamp went on drifted away.
+  - Your offset was carried over to very different light. A level you set is now kept while the light is similar; in other light the plain curve applies. Over 90 logged adjustments that is 17 points off on average instead of 21.
+  - A shadow of 1-4 s over the sensor dimmed the screen by 10-24 points for up to 10 s. Now it does nothing.
+  - Started in daylight with last night's level, the screen stayed dark. Now it starts from the curve.
+- **Lighter:** 0.08 % of one core instead of 0.48 %.
+- **Corrected:** macOS's own auto-brightness does run here, on the fake 300 lux. Feeding it the real light would need root and would be further off than the agent. ([details](docs/auto-brightness.md#why-the-real-light-isnt-passed-on-to-macos))
+- Added `tools/tests/autobright-test.c`: 69 checks against a simulated screen, sensor, charger and clock.
+- Verified on the Yoga: start, fades, a key press during a fade, screen off and on, CPU use. The charger handling has only run in the simulation so far.
+
 ## 2026-12-02: native AirDrop on Intel AC 8265, Skywalk QUIC fix, ACPI cleanup
 
 - **AirDrop / AWDL:** Switched Wi-Fi from `AirportItlwm.kext` to `ForbiddenItlwm.kext` (`iwm-8265-awdl` v19, GPL-2.0) and Bluetooth from `IntelBTPatcher.kext` to `BTLEAdvFixup.kext` (`-btleadv -btleadvlegacy`), keeping both old kexts disabled in `EFI/OC/Kexts/` for one-toggle rollback. Bidirectional send and receive verified on stock signed `iwm-8265-36` firmware with static-NVM / LAR regulatory gating intact. ([guide](docs/airdrop.md))
