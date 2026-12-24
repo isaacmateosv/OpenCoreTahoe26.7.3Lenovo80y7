@@ -267,7 +267,8 @@ static double clampd(double v, double lo, double hi) { return v < lo ? lo : v > 
 #define UP_STEP 0.010            // 10 %/s
 #define DOWN_STEP 0.005          // 5 %/s
 #define QUIET 2.0                // s to keep our hands off after the charger comes or goes: macOS sets the level then
-#define BATTERY_DIM 0.845        // macOS dims to 0.70 of the linear brightness, about this much on the slider's scale
+#define BATTERY_DIM 0.845        // macOS dims to 0.70 of the linear brightness: 60 % -> 50 %, 31 % -> 24 % on the slider.
+                                 // One factor is close enough: within START_DELTA at every level
 
 static int active = -1;          // follows the macOS switch (-1 = not checked yet)
 static int sleeping, armed, first_look, fading, failures, battery = -1;

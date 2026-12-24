@@ -21,7 +21,7 @@
 - Curve (log of lux): dark room about 20-30 %, dim room 35-50 %, office 60-80 %, daylight 90-100 %. It starts from the curve at login and when you turn the switch on.
 - **Your own level wins.** A level you set (keys, Control Center), also in the middle of a fade, is kept while the light stays similar, with the screen off and on again too. Once the light changes by 2x, the curve takes over. Your level is not carried over to other light: in a month of logs that was further off than the bare curve.
 - **Shadows don't count.** Brighter light counts after 2 readings in a row, darker light only after 5 (one reading per second). Fades run at 10 % per second up and 5 % per second down.
-- **Battery:** macOS dims the screen itself when you unplug the charger ("Slightly dim the display on battery": 60 % becomes 50 %) and undoes it when you plug it in. The agent doesn't mistake that for you, and dims its own levels by the same amount.
+- **Battery:** macOS dims the screen itself when you unplug the charger ("Slightly dim the display on battery": 60 % becomes 50 %, 31 % becomes 24 %) and undoes it when you plug it in. The agent doesn't mistake that for you, and dims its own levels by the same amount.
 - The sensor is read once a second with no interrupts, only while the agent is active and the screen is on. It is powered off with the screen and re-armed when the screen is back on; dark wakes are left alone. If the sensor hub stops answering, the brightness stays put and the log says so.
 - Cost: 0.08 % of one core with the screen on (measured over 20 s).
 

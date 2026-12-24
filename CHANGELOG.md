@@ -12,8 +12,8 @@ How this EFI reached its current state on macOS Tahoe 26.7.3 (25G342). Each entr
   - Started in daylight with last night's level, the screen stayed dark. Now it starts from the curve.
 - **Lighter:** 0.08 % of one core instead of 0.48 %.
 - **Corrected:** macOS's own auto-brightness does run here, on the fake 300 lux. Feeding it the real light would need root and would be further off than the agent. ([details](docs/auto-brightness.md#why-the-real-light-isnt-passed-on-to-macos))
-- Added `tools/tests/autobright-test.c`: 69 checks against a simulated screen, sensor, charger and clock.
-- Verified on the Yoga: start, fades, a key press during a fade, screen off and on, CPU use. The charger handling has only run in the simulation so far.
+- Added `tools/tests/autobright-test.c`: 71 checks against a simulated screen, sensor, charger and clock.
+- Verified on the Yoga: start, fades, a key press during a fade, screen off and on, CPU use, and the charger (unplugged 31 % → 24 %, plugged in again 31 %, neither taken for your adjustment).
 
 ## 2026-12-02: native AirDrop on Intel AC 8265, Skywalk QUIC fix, ACPI cleanup
 

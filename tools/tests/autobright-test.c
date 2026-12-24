@@ -38,13 +38,15 @@ static void logmsg(const char *fmt, ...) {
 #include "../autobright.c"
 
 // ---------- the simulated Mac ----------
-static double linear(double s) {     // slider -> linear brightness, through three points measured on the Yoga 920
-    static const double x[] = {0.5025, 0.5957, 0.6582, 1}, y[] = {0.1837, 0.2622, 0.3278, 1};
-    if (s <= x[0]) return y[0] * pow(s / x[0], 2);
-    int i = s <= x[1] ? 0 : s <= x[2] ? 1 : 2;
-    return y[i] * pow(s / x[i], log(y[i + 1] / y[i]) / log(x[i + 1] / x[i]));
+// linear brightness at 0, 5, 10 ... 100 % of the slider, as measured on the Yoga 920
+static const double scale[] = {0, 0.01729, 0.02305, 0.03314, 0.04467, 0.05908, 0.07637, 0.09654, 0.12104, 0.14914, 0.18156,
+                               0.22046, 0.26585, 0.31916, 0.37896, 0.44813, 0.50648, 0.56916, 0.63833, 0.71686, 0.80};
+static double linear(double s) { int i = (int)fmin(s * 20, 19); return scale[i] + (scale[i + 1] - scale[i]) * (s * 20 - i); }
+static double slider(double l) {
+    int i = 0;
+    while (i < 19 && l > scale[i + 1]) i++;
+    return fmin(1, (i + (l - scale[i]) / (scale[i + 1] - scale[i])) / 20);
 }
-static double slider(double l) { double a = 0, b = 1; for (int i = 0; i < 40; i++) { double m = (a + b) / 2; if (linear(m) < l) a = m; else b = m; } return a; }
 
 static void run(double seconds) {    // timers may come up to 10 % late, as the agent allows
     double end = T + seconds;
@@ -76,7 +78,7 @@ static void charger(int in, int told) {        // macOS changes the level; when 
     unplugged = !in;
     if (told) power_changed();
     if (told == 2) run(0.7);
-    panel = slider(fmin(1, in ? linear(panel) / 0.7 : linear(panel) * 0.7));
+    panel = slider(in ? linear(panel) / 0.7 : linear(panel) * 0.7);
 }
 
 static int checks, failed;
@@ -168,6 +170,15 @@ int main(int argc, char **argv) {
         settle(8); room = 250; run(4); charger(0, told); run(60);
         check(your_levels == 0 && near(panel, curve(250) * BATTERY_DIM), "unplugged in the middle of a fade: ends at %.0f %%", PCT(panel));
     }
+
+    settle(6); panel = 0.306; run(5); charger(0, 1);
+    check(fabs(panel - 0.236) < 0.005, "the simulated charger matches the real one: 30.6 %% -> %.1f %% (measured: 23.6 %%)", PCT(panel));
+    double off = 0; int moved = 0;
+    for (int l = 5; l <= 100; l += 5) {
+        settle(60); panel = l / 100.0; run(20); fades = 0; charger(0, 1); run(60); charger(1, 1); run(60);
+        moved += fades; off = fmax(off, fabs(panel - l / 100.0));
+    }
+    check(moved == 0 && off < 0.005, "levels from 5 to 100 %%, unplugged and plugged in again: %d fades, at most %.1f %% off", moved, PCT(off));
 
     puts("Screen off, sensor trouble");
     settle(100); screen = 0; run(2); check(!sensor_powered, "screen off: sensor %s", sensor_powered ? "ON" : "off");
