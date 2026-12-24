@@ -15,8 +15,9 @@
 //
 // Behaviour
 // - Brightness follows a log-lux curve: dark ~20-30 %, dim room 35-50 %, office 60-80 %, daylight 90-100 %.
-// - A level you set yourself (keys, Control Centre) is kept until the light changes by 2x, then the curve takes over.
-//   It is not carried over to other light: in a month of logs that was further off than the bare curve.
+// - A level you set yourself (keys, Control Centre) is kept until the light changes by 2x, then the curve takes over,
+//   except where that would go the wrong way: set to 0 %, the screen stays at 0 % when the lights go off.
+//   Your level is not carried over to other light: in a month of logs that was further off than the bare curve.
 // - Brighter light counts after 2 readings, darker light only after 5 (one per second), so a hand or a shadow over the
 //   sensor does nothing. Fades go up at 10 %/s and down at 5 %/s, in steps ten times a second.
 // - On battery macOS dims the panel itself ("Slightly dim the display on battery"). That isn't you: the agent takes the
@@ -300,10 +301,15 @@ static void new_reading(double lux) {
 }
 
 static double wanted(void) {
-    if (held >= 0 && mono() - held_at < HAND) held_light = light;
-    // + 5 lux: in a dark room the sensor's last digit alone would be a change of 2x
-    if (held >= 0 && fabs(log10(light + 5) - log10(held_light + 5)) >= HOLD_LOG) held = -1;
-    return fmin((held >= 0 ? held : curve(light)) * dim, 1.0);
+    double c = curve(light);
+    if (held >= 0) {
+        if (mono() - held_at < HAND) held_light = light;
+        // + 5 lux: in a dark room the sensor's last digit alone would be a change of 2x
+        double d = log10(light + 5) - log10(held_light + 5);
+        // in other light the curve takes over, but the screen never gets brighter because the room got darker, or the reverse
+        if (fabs(d) >= HOLD_LOG && (d < 0 ? c <= held : c >= held)) held = -1;
+    }
+    return fmin((held >= 0 ? held : c) * dim, 1.0);
 }
 
 static int power_changed(void) {

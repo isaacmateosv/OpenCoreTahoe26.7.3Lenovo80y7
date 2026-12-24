@@ -138,10 +138,17 @@ int main(int argc, char **argv) {
     }
     settle(100); panel = 0.75; run(20); room = 150; run(60);
     check(near(panel, 0.75), "75 %% set at 100 lux, now 150 lux: %.0f %%", PCT(panel));
-    room = 260; run(60);
-    check(near(panel, curve(260)), "then 260 lux: %.0f %%, the curve says %.0f %%", PCT(panel), PCT(curve(260)));
+    room = 800; run(60);
+    check(near(panel, curve(800)), "then 800 lux: %.0f %%, the curve says %.0f %%", PCT(panel), PCT(curve(800)));
     settle(3); panel = 0.13; run(60); room = 400; run(60);
     check(near(panel, curve(400)), "13 %% set at night, now daylight: %.0f %%, the curve says %.0f %%", PCT(panel), PCT(curve(400)));
+    settle(13); panel = 0; run(20); room = 1; run(300);
+    check(panel == 0, "screen set to 0 %% at 13 lux, then lights off: %.0f %%", PCT(panel));
+    room = 13; run(60); check(panel == 0, "lights on again: %.0f %%", PCT(panel));
+    room = 100; run(60); check(near(panel, curve(100)), "then daylight: %.0f %% (curve %.0f %%)", PCT(panel), PCT(curve(100)));
+    settle(13); panel = 1; run(20); room = 120; run(300);
+    check(panel == 1, "screen set to 100 %% at 13 lux, then a brighter lamp: %.0f %%", PCT(panel));
+    room = 2; run(60); check(near(panel, curve(2)), "then lights off: %.0f %% (curve %.0f %%)", PCT(panel), PCT(curve(2)));
     settle(1); panel = 0; run(5); double hi = 0; for (int i = 0; i < 3600; i++) { room = drand48() < 0.5 ? 0 : 3; run(1); hi = fmax(hi, panel); }
     check(hi == 0, "screen set to 0 %% in the dark: stays at %.0f %% for an hour", PCT(hi));
 

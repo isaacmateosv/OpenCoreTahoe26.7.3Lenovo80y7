@@ -10,9 +10,10 @@ How this EFI reached its current state on macOS Tahoe 26.7.3 (25G342). Each entr
   - Your offset was carried over to very different light. A level you set is now kept while the light is similar; in other light the plain curve applies. Over 90 logged adjustments that is 17 points off on average instead of 21.
   - A shadow of 1-4 s over the sensor dimmed the screen by 10-24 points for up to 10 s. Now it does nothing.
   - Started in daylight with last night's level, the screen stayed dark. Now it starts from the curve.
+  - 2026-12-24: the screen no longer gets brighter because the room got darker (set to 0 %, it went up to 23 % when the lights went off), or the reverse.
 - **Lighter:** 0.08 % of one core instead of 0.48 %.
 - **Corrected:** macOS's own auto-brightness does run here, on the fake 300 lux. Feeding it the real light would need root and would be further off than the agent. ([details](docs/auto-brightness.md#why-the-real-light-isnt-passed-on-to-macos))
-- Added `tools/tests/autobright-test.c`: 71 checks against a simulated screen, sensor, charger and clock.
+- Added `tools/tests/autobright-test.c`: 76 checks against a simulated screen, sensor, charger and clock.
 - Verified on the Yoga: start, fades, a key press during a fade, screen off and on, CPU use, and the charger (unplugged 31 % → 24 %, plugged in again 31 %, neither taken for your adjustment).
 
 ## 2026-12-02: native AirDrop on Intel AC 8265, Skywalk QUIC fix, ACPI cleanup
