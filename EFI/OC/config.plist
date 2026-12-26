@@ -1167,7 +1167,7 @@
 				<key>BundlePath</key>
 				<string>ForbiddenItlwm.kext</string>
 				<key>Comment</key>
-				<string>Intel AC 8265 Wi-Fi + native AWDL/AirDrop (iwm-8265-awdl v19)</string>
+				<string>Intel AC 8265 Wi-Fi + native AWDL/AirDrop (iwm-8265-awdl v58)</string>
 				<key>Enabled</key>
 				<true/>
 				<key>ExecutablePath</key>
@@ -1293,7 +1293,7 @@
 				<key>BundlePath</key>
 				<string>BTLEAdvFixup.kext</string>
 				<key>Comment</key>
-				<string>BLE advertising translator for AirDrop on BT 4.2 (8265)</string>
+				<string>BLE advertising translator for AirDrop on BT 4.2 (8265, 0.9.7)</string>
 				<key>Enabled</key>
 				<true/>
 				<key>ExecutablePath</key>
