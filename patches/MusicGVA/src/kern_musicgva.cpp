@@ -14,6 +14,9 @@
 //  IORegistryEntryCreateCFProperty / SearchCFProperty) and IORegistryEntry::serializeProperties (whole-table reads,
 //  IORegistryEntryCreateCFProperties, ioreg -l).
 //
+//  A third route makes the sandbox judge a read of "hwgva-id" as a read of "board-id". Sandboxed decoders such as
+//  WebKit's GPU process may read board-id but not the unknown hwgva-id. No sandbox rule is relaxed.
+//
 //  Boot args: -musicgvaoff (disable), -musicgvadbg (debug log, DEBUG builds).
 //  Copyright (c) 2026 isaacmateosv. MIT License.
 //
@@ -38,6 +41,7 @@ static const char *const kTargets[] {"Music"};                  // p_comm of the
 static IORegistryEntry *dtRoot {nullptr};
 static mach_vm_address_t orgCopyProperty {0};
 static mach_vm_address_t orgSerializeProperties {0};
+static mach_vm_address_t orgCheckGetProperty {0};
 static uint32_t servedTarget {0}, servedOther {0};
 
 static bool isTargetProcess() {
@@ -88,6 +92,13 @@ static bool wrapSerializeProperties(const IORegistryEntry *that, OSSerialize *s)
 	return ok;
 }
 
+// int mac_iokit_check_get_property(kauth_cred_t cred, io_object_t registry_entry, const char *name)
+static int wrapCheckGetProperty(void *cred, void *entry, const char *name) {
+	if (entry == dtRoot && name != nullptr && name[0] == 'h' && strcmp(name, kHwGvaKey) == 0)
+		name = kBoardIdKey;
+	return reinterpret_cast<int (*)(void *, void *, const char *)>(orgCheckGetProperty)(cred, entry, name);
+}
+
 static void onPatcherLoad(void *, KernelPatcher &patcher) {
 	dtRoot = IORegistryEntry::fromPath("/", gIODTPlane);   // retained for the lifetime of the kernel
 	if (dtRoot == nullptr) {
@@ -102,6 +113,12 @@ static void onPatcherLoad(void *, KernelPatcher &patcher) {
 		SYSLOG("mgva", "active: hwgva-id is per process (Music -> iMacPro1,1, others -> board-id)");
 	else
 		SYSLOG("mgva", "failed to route registry reads (%d)", patcher.getError());
+	patcher.clearError();
+	KernelPatcher::RouteRequest sandbox[] {{"_mac_iokit_check_get_property", wrapCheckGetProperty, orgCheckGetProperty}};
+	if (patcher.routeMultiple(KernelPatcher::KernelID, sandbox))
+		SYSLOG("mgva", "active: sandbox checks hwgva-id as board-id");
+	else
+		SYSLOG("mgva", "failed to route the sandbox check (%d)", patcher.getError());
 	patcher.clearError();
 }
 
